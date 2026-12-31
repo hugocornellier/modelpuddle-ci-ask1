@@ -1,0 +1,78 @@
+name: edit
+run-name: edit ${{ inputs.stage }} ${{ inputs.ref }}
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        options: [once, ten, full]
+        required: true
+      ref:
+        type: string
+        default: feat/work-edit
+permissions:
+  contents: read
+env:
+  GOTOOLCHAIN: local
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: cli
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: cli/go.sum
+      # The test challenge (abc-001) pins this Node version.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
+      - name: Challenge dependencies
+        if: inputs.stage == 'full'
+        working-directory: challenges
+        run: |
+          for c in abc-001 abc-002 webdev-002; do
+            (cd $c/repo && npm ci --ignore-scripts --no-audit --no-fund)
+          done
+      - run: git log -1 --format='%H %s' && uname -m && go version && git --version
+      - name: New tests
+        if: inputs.stage != 'full'
+        env:
+          TIMES: ${{ inputs.stage == 'ten' && '10' || '1' }}
+        run: |
+          set -o pipefail
+          status=0
+          for i in $(seq 1 "$TIMES"); do
+            for p in ./internal/work ./internal/bench ./cmd/puddle; do
+              want=$(grep -hoE '^func Test(Edit|WorkEdit|BenchUnchanged)[A-Za-z0-9_]*' $p/*_test.go | sed 's/^func //' | sort -u)
+              if [ -z "$want" ]; then echo "$p: no new tests"; continue; fi
+              go test -race -count=1 -v -run '^Test(Edit|WorkEdit|BenchUnchanged)' $p > out.log 2>&1 || { cat out.log; status=1; continue; }
+              for t in $want; do grep -q "^--- PASS: $t " out.log || { echo "$t did not pass"; status=1; }; done
+              if grep -q -- '--- SKIP' out.log; then cat out.log; status=1; fi
+              echo "$p: $(grep -c -- '^--- PASS' out.log) tests, $(grep -c -- '^    --- PASS' out.log) subtests passed"
+              if [ "$i" = 1 ]; then grep -E 'copied by|copy method|clone|plain copy|result: ' out.log | cut -c1-2200 || true; fi
+            done
+            if [ $status = 0 ]; then echo "RUN $i of $TIMES PASSED"; else echo "RUN $i of $TIMES FAILED"; exit 1; fi
+          done
+      - name: go vet
+        if: inputs.stage == 'full'
+        run: go vet ./...
+      - name: All tests
+        if: inputs.stage == 'full' && !cancelled()
+        run: go test -count=1 ./...
+      - name: All tests with the race detector
+        if: inputs.stage == 'full' && !cancelled()
+        run: go test -race -count=1 ./...
