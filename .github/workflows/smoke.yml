@@ -1,0 +1,29 @@
+# Checks the first real task without a model: it fails before, and a known answer passes both tests.
+name: smoke
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: ci, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: src, ref: feat/work-edit, persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.27.1', cache-dependency-path: src/cli/go.sum}
+      - run: cd src/cli && go build -o "$RUNNER_TEMP/puddle" ./cmd/puddle
+      - run: sh ci/smoke/setup.sh "$RUNNER_TEMP/task"
+      - name: Without an engine the job ends with one error line
+        run: |
+          code=0; sh ci/smoke/run.sh "$RUNNER_TEMP/task" "$RUNNER_TEMP/puddle" --model none:latest --ollama-url http://127.0.0.1:9 || code=$?
+          echo "exit $code"; test $code = 2
+          cd "$RUNNER_TEMP/task/repo" && git status --short
+      - name: The check fails before and passes with a known answer
+        run: |
+          cd "$RUNNER_TEMP/task/repo"
+          if go test ./...; then echo "passes before the change"; exit 1; fi
+          cat "$GITHUB_WORKSPACE/ci/smoke/answer.go" >> shlex.go
+          gofmt -l . ; go test -v ./... | tail -30; go test ./...
