@@ -57,7 +57,7 @@ jobs:
           status=0
           for i in $(seq 1 "$TIMES"); do
             for p in ./internal/work ./internal/bench ./cmd/puddle; do
-              want=$(grep -hoE '^func Test(Edit|WorkEdit|BenchUnchanged)[A-Za-z0-9_]*' $p/*_test.go | sed 's/^func //' | sort -u)
+              want=$(grep -hoE '^func Test(Edit|WorkEdit|BenchUnchanged)[A-Za-z0-9_]*' $p/*_test.go | sed 's/^func //' | sort -u || true)
               if [ -z "$want" ]; then echo "$p: no new tests"; continue; fi
               go test -race -count=1 -v -run '^Test(Edit|WorkEdit|BenchUnchanged)' $p > out.log 2>&1 || { cat out.log; status=1; continue; }
               for t in $want; do grep -q "^--- PASS: $t " out.log || { echo "$t did not pass"; status=1; }; done
